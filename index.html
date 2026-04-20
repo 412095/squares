@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>原生 JS 換位三消遊戲</title>
+    <style>
+        :root {
+            --bg-color: #2c3e50;
+            --tile-size: 60px;
+            --gap: 5px;
+            --board-size: 8;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: var(--bg-color);
+            color: white;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            margin: 0;
+            overflow: hidden;
+            user-select: none;
+        }
+
+        .game-header {
+            text-align: center;
+            margin-bottom: 20px;
+        }
+
+        #score-board {
+            font-size: 2.5rem;
+            font-weight: bold;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.3);
+        }
+
+        #level-indicator {
+            font-size: 1.1rem;
+            color: #bdc3c7;
+            margin-top: 5px;
+        }
+
+        /* 棋盤容器 */
+        #game-board {
+            display: grid;
+            grid-template-columns: repeat(var(--board-size), var(--tile-size));
+            grid-template-rows: repeat(var(--board-size), var(--tile-size));
+            gap: var(--gap);
+            background-color: #34495e;
+            padding: var(--gap);
+            border-radius: 12px;
+            box-shadow: 0 20px 50px rgba(0,0,0,0.6);
+            position: relative;
+            border: 4px solid #2c3e50;
+        }
+
+        /* 方塊基礎樣式 */
+        .tile {
+            width: var(--tile-size);
+            height: var(--tile-size);
+            border-radius: 8px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.25s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            position: relative;
+            box-sizing: border-box;
+        }
+
+        /* 選取中的樣式 */
+        .selected {
+            transform: scale(0.85);
+            box-shadow: inset 0 0 0 4px white, 0 0 15px white;
+            z-index: 10;
+        }
+
+        /* 消除時的動畫 */
+        .match-anim {
+            transform: scale(0) !important;
+            opacity: 0;
+        }
+
+        /* 不同顏色的方塊 - 使用更柔和的調色盤 */
+        .type-0 { background-color: #ff5e57; border-bottom: 4px solid #c44536; } /* 紅 */
+        .type-1 { background-color: #1e90ff; border-bottom: 4px solid #0972d4; } /* 藍 */
+        .type-2 { background-color: #2ecc71; border-bottom: 4px solid #27ae60; } /* 綠 */
+        .type-3 { background-color: #f1c40f; border-bottom: 4px solid #f39c12; } /* 黃 */
+        .type-4 { background-color: #a29bfe; border-bottom: 4px solid #6c5ce7; } /* 紫 */
+        .type-5 { background-color: #e67e22; border-bottom: 4px solid #d35400; } /* 橘 */
+        .type-6 { background-color: #1abc9c; border-bottom: 4px solid #16a085; } /* 青 */
+
+        #message-box {
+            position: fixed;
+            top: 40px;
+            padding: 12px 25px;
+            background: rgba(255,255,255,0.9);
+            color: #2c3e50;
+            font-weight: bold;
+            border-radius: 30px;
+            display: none;
+            z-index: 100;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.3);
+            animation: slideDown 0.3s ease-out;
+        }
+
+        @keyframes slideDown {
+            from { transform: translateY(-50px); opacity: 0; }
+            to { transform: translateY(0); opacity: 1; }
+        }
+    </style>
+</head>
+<body>
+
+    <div id="message-box"></div>
+
+    <div class="game-header">
+        <div id="score-board">0</div>
+        <div id="level-indicator">難度等級: 1 (5色)</div>
+    </div>
+
+    <div id="game-board"></div>
+
+    <script>
+        const BOARD_SIZE = 8;
+        const TILE_TYPES_BASE = 5;
+        let currentTypes = TILE_TYPES_BASE;
+        let score = 0;
+        let board = [];
+        let firstSelection = null;
+        let isProcessing = false;
+
+        const boardElement = document.getElementById('game-board');
+        const scoreElement = document.getElementById('score-board');
+        const levelElement = document.getElementById('level-indicator');
+        const messageBox = document.getElementById('message-box');
+
+        function initGame() {
+            board = [];
+            boardElement.innerHTML = '';
+            
+            for (let r = 0; r < BOARD_SIZE; r++) {
+                board[r] = [];
+                for (let c = 0; c < BOARD_SIZE; c++) {
+                    let type;
+                    do {
+                        type = Math.floor(Math.random() * currentTypes);
+                    } while (isInitialMatch(r, c, type));
+                    
+                    board[r][c] = type;
+                    createTile(r, c, type);
+                }
+            }
+        }
+
+        function isInitialMatch(r, c, type) {
+            if (r >= 2 && board[r-1][c] === type && board[r-2][c] === type) return true;
+            if (c >= 2 && board[r][c-1] === type && board[r][c-2] === type) return true;
+            return false;
+        }
+
+        function createTile(r, c, type) {
+            const tile = document.createElement('div');
+            tile.className = `tile type-${type}`;
+            tile.id = `tile-${r}-${c}`;
+            tile.onclick = () => handleTileClick(r, c);
+            boardElement.appendChild(tile);
+        }
+
+        async function handleTileClick(r, c) {
+            if (isProcessing) return;
+
+            const clickedTile = document.getElementById(`tile-${r}-${c}`);
+
+            if (!firstSelection) {
+                // 第一次點擊
+                firstSelection = { r, c };
+                clickedTile.classList.add('selected');
+            } else {
+                // 第二次點擊
+                const r1 = firstSelection.r;
+                const c1 = firstSelection.c;
+                const firstTile = document.getElementById(`tile-${r1}-${c1}`);
+                
+                if (r1 === r && c1 === c) {
+                    firstTile.classList.remove('selected');
+                    firstSelection = null;
+                    return;
+                }
+
+                const isAdjacent = Math.abs(r1 - r) + Math.abs(c1 - c) === 1;
+
+                if (isAdjacent) {
+                    firstTile.classList.remove('selected');
+                    isProcessing = true;
+                    
+                    // 執行交換
+                    await performSwapAnimation(r1, c1, r, c);
+                    
+                    // 檢查是否有連線
+                    const hasMatch = await checkAndProcessMatches();
+                    
+                    if (!hasMatch) {
+                        // 沒連線，換回來
+                        await performSwapAnimation(r1, c1, r, c);
+                    }
+                    
+                    firstSelection = null;
+                    isProcessing = false;
+                } else {
+                    // 點擊不相鄰，改選新的
+                    firstTile.classList.remove('selected');
+                    firstSelection = { r, c };
+                    clickedTile.classList.add('selected');
+                }
+            }
+        }
+
+        async function performSwapAnimation(r1, c1, r2, c2) {
+            // 交換數據庫
+            const temp = board[r1][c1];
+            board[r1][c1] = board[r2][c2];
+            board[r2][c2] = temp;
+
+            // 更新視覺
+            renderTile(r1, c1);
+            renderTile(r2, c2);
+
+            // 等待動畫時間
+            await new Promise(resolve => setTimeout(resolve, 250));
+        }
+
+        function renderTile(r, c) {
+            const tile = document.getElementById(`tile-${r}-${c}`);
+            tile.className = `tile type-${board[r][c]}`;
+        }
+
+        async function checkAndProcessMatches() {
+            let matchesFound = false;
+            let totalMatchedThisTurn = new Set();
+
+            // 橫向
+            for (let r = 0; r < BOARD_SIZE; r++) {
+                for (let c = 0; c < BOARD_SIZE - 2; c++) {
+                    let type = board[r][c];
+                    if (type !== null && board[r][c+1] === type && board[r][c+2] === type) {
+                        let matchLen = 3;
+                        while(c + matchLen < BOARD_SIZE && board[r][c + matchLen] === type) matchLen++;
+                        for(let i=0; i<matchLen; i++) totalMatchedThisTurn.add(`${r},${c+i}`);
+                        matchesFound = true;
+                    }
+                }
+            }
+
+            // 縱向
+            for (let c = 0; c < BOARD_SIZE; c++) {
+                for (let r = 0; r < BOARD_SIZE - 2; r++) {
+                    let type = board[r][c];
+                    if (type !== null && board[r+1][c] === type && board[r+2][c] === type) {
+                        let matchLen = 3;
+                        while(r + matchLen < BOARD_SIZE && board[r + matchLen][c] === type) matchLen++;
+                        for(let i=0; i<matchLen; i++) totalMatchedThisTurn.add(`${r+i},${c}`);
+                        matchesFound = true;
+                    }
+                }
+            }
+
+            if (matchesFound) {
+                // 1. 執行消失動畫
+                totalMatchedThisTurn.forEach(pos => {
+                    const [r, c] = pos.split(',').map(Number);
+                    document.getElementById(`tile-${r}-${c}`).classList.add('match-anim');
+                    board[r][c] = null;
+                    score += 10;
+                });
+                
+                updateScoreUI();
+                await new Promise(resolve => setTimeout(resolve, 300));
+
+                // 2. 掉落
+                await applyGravity();
+                
+                // 3. 遞迴檢查 Combo
+                await checkAndProcessMatches();
+            }
+
+            return matchesFound;
+        }
+
+        async function applyGravity() {
+            for (let c = 0; c < BOARD_SIZE; c++) {
+                let emptyRow = BOARD_SIZE - 1;
+                // 從底部往上找空位並填補
+                for (let r = BOARD_SIZE - 1; r >= 0; r--) {
+                    if (board[r][c] !== null) {
+                        board[emptyRow][c] = board[r][c];
+                        if (emptyRow !== r) board[r][c] = null;
+                        emptyRow--;
+                    }
+                }
+                // 最上方補新方塊
+                for (let r = emptyRow; r >= 0; r--) {
+                    board[r][c] = Math.floor(Math.random() * currentTypes);
+                }
+            }
+            
+            // 刷新顯示
+            for (let r = 0; r < BOARD_SIZE; r++) {
+                for (let c = 0; c < BOARD_SIZE; c++) {
+                    const tile = document.getElementById(`tile-${r}-${c}`);
+                    tile.classList.remove('match-anim');
+                    renderTile(r, c);
+                }
+            }
+            await new Promise(resolve => setTimeout(resolve, 300));
+        }
+
+        function updateScoreUI() {
+            scoreElement.innerText = score;
+            
+            let newTypes = TILE_TYPES_BASE + Math.floor(score / 1000);
+            newTypes = Math.min(newTypes, 7);
+            
+            if (newTypes !== currentTypes) {
+                currentTypes = newTypes;
+                levelElement.innerText = `難度等級: ${currentTypes - TILE_TYPES_BASE + 1} (${currentTypes}色)`;
+                showNotice(`難度增加！出現第 ${currentTypes} 種顏色`);
+            }
+        }
+
+        function showNotice(msg) {
+            messageBox.innerText = msg;
+            messageBox.style.display = 'block';
+            setTimeout(() => {
+                messageBox.style.display = 'none';
+            }, 2500);
+        }
+
+        window.onload = initGame;
+    </script>
+</body>
+</html>
